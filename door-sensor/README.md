@@ -46,6 +46,7 @@ door-sensor/
 - Deep sleep. Wakes on door open and close (GPIO3), plus a 6-hour heartbeat
 - MQTT with Home Assistant auto-discovery: Door, Wi-Fi signal, wake count, wake reason, mode, plus battery entities if the divider is fitted
 - Retained state, so Home Assistant shows the real door state while the sensor sleeps
+- **Health check:** wakes every 6 h to report even if the door doesn't move. If Home Assistant hears nothing for 7 h (dead battery or broken sensor), the door shows **Unavailable** instead of a stale Open/Closed (v1.0.2)
 - Settings built in through `secrets.h`. If they fail, a setup portal opens as a backup (AP `DoorSensor-xxxxxx`, password `doorsensor`, http://192.168.4.1)
 - **Maintenance mode** (button in Home Assistant): the sensor stays awake for 10 minutes with a web firmware-update page at `http://<sensor-ip>/update` (user `admin`)
 - Fast reconnect, debounce, retry back-off, and a final re-check before sleep so no event is lost
