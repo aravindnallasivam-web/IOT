@@ -1,12 +1,11 @@
 """Remove a door sensor from MQTT + Home Assistant by clearing its retained topics.
-Usage: python remove_sensor.py door_e4cf4c"""
-import re, sys, time
-from pathlib import Path
+Usage: python remove_sensor.py door_e4cf4c [--secrets path]"""
+import sys, time
 import paho.mqtt.client as mqtt
+from secrets_util import read_secrets
 
 dev_id = sys.argv[1]
-s = (Path(__file__).resolve().parent.parent / "firmware/door_sensor_fw/secrets.h").read_text()
-get = lambda k: re.search(rf'#define\s+{k}\s+"([^"]*)"', s).group(1)
+s = read_secrets(sys.argv[sys.argv.index("--secrets") + 1] if "--secrets" in sys.argv else None)
 
 found = set()
 def on_message(c, u, msg):
@@ -14,9 +13,9 @@ def on_message(c, u, msg):
         found.add(msg.topic)
 
 c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="door-remove")
-c.username_pw_set(get("SECRET_MQTT_USER"), get("SECRET_MQTT_PASS"))
+c.username_pw_set(s["SECRET_MQTT_USER"], s["SECRET_MQTT_PASS"])
 c.on_message = on_message
-c.connect(get("SECRET_MQTT_HOST"), 1883, 10)
+c.connect(s["SECRET_MQTT_HOST"], s["SECRET_MQTT_PORT"], 10)
 c.subscribe([(f"homeassistant/+/{dev_id}/+/config", 0), (f"doorsensor/{dev_id}/#", 0)])
 c.loop_start()
 time.sleep(3)
