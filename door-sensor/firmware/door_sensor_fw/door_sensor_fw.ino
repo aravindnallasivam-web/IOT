@@ -25,7 +25,7 @@
 #include <esp_mac.h>
 #include <driver/gpio.h>
 
-#define FW_VERSION "1.0.1"
+#define FW_VERSION "1.0.2"
 
 // ---------------- Pins ----------------
 #define DOOR_PIN  3     // reed switch to GND (LOW = closed)
@@ -35,6 +35,8 @@
 
 // ---------------- Timing ----------------
 static const uint32_t HEARTBEAT_S       = 6UL * 3600UL;
+// HA marks entities "unavailable" if nothing arrives for this long (dead battery / broken sensor)
+static const uint32_t EXPIRE_S          = HEARTBEAT_S + 3600UL;
 static const uint32_t WIFI_TIMEOUT_MS   = 8000;
 static const uint32_t MQTT_TIMEOUT_MS   = 4000;
 static const uint32_t PORTAL_TIMEOUT_MS = 5UL * 60UL * 1000UL;
@@ -226,7 +228,9 @@ void discovery(const char* comp, const char* key, String body) {
   if (!body.length()) { pub(topic, ""); return; }             // remove entity
   String dev = "\"dev\":{\"ids\":[\"" + devId + "\"],\"name\":\"" + cfg.name +
                "\",\"mf\":\"DIY\",\"mdl\":\"ESP32-C3 Door Sensor\",\"sw\":\"" FW_VERSION "\"}";
-  pub(topic, "{" + body + ",\"uniq_id\":\"" + devId + "_" + key + "\"," + dev + "}");
+  // Sensors (not buttons) expire, so a dead sensor shows "unavailable" instead of a stale state
+  String exp = strcmp(comp, "button") ? ",\"exp_aft\":" + String(EXPIRE_S) : String("");
+  pub(topic, "{" + body + exp + ",\"uniq_id\":\"" + devId + "_" + key + "\"," + dev + "}");
 }
 
 void publishDiscovery() {

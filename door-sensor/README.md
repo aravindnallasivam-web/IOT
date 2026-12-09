@@ -2,6 +2,9 @@
 
 Battery-powered Wi-Fi door sensor. It sleeps almost all the time, wakes when the door opens **or** closes, sends the state to Home Assistant over MQTT in about 2 seconds, and goes back to sleep.
 
+
+> **Updating or fixing the sensor?** Follow [MAINTENANCE.md](MAINTENANCE.md): Wi-Fi update with `dashboard/ota_update.py`, the USB fallback, troubleshooting and the current setup.
+
 ## Hardware
 - ESP32-C3 Super Mini
 - MC-38 magnetic reed switch
@@ -34,6 +37,9 @@ door-sensor/
     find_ha.py           scans the LAN for Home Assistant / MQTT
     mqtt_check.py        tests MQTT login, fills dashboard_config.json
     remove_sensor.py     removes a sensor from MQTT / Home Assistant
+    ota_update.py        one-command Wi-Fi firmware update
+    mqtt_peek.py         shows what the broker has for every sensor
+    secrets_util.py      finds/checks secrets.h (passwords never printed)
 ```
 
 ## Firmware features
