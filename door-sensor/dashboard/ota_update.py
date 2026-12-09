@@ -45,7 +45,9 @@ def upload(ip, bin_path, admin_pass):
     auth = base64.b64encode(f"admin:{admin_pass}".encode()).decode()
     req = urllib.request.Request(f"http://{ip}/update", data=body, method="POST", headers={
         "Content-Type": f"multipart/form-data; boundary={boundary}",
-        "Authorization": f"Basic {auth}"})
+        "Authorization": f"Basic {auth}",
+        # ESP32 core 4.x HTTPUpdateServer rejects uploads without a matching Origin (CSRF check)
+        "Origin": f"http://{ip}"})
     with urllib.request.urlopen(req, timeout=120) as r:
         return r.status, r.read().decode(errors="ignore")
 
@@ -108,7 +110,7 @@ def main():
         c.loop_stop()
         raise SystemExit("Upload did not report success. Sensor keeps its old firmware.")
 
-    print("Waiting for the sensor to reboot and report in...")
+    print("Waiting for the sensor to reboot and report in (if it stays silent while on USB, press RESET)...")
     state["live_fw"] = None
     t0 = time.time()
     while not state["live_fw"] and time.time() - t0 < 120:
