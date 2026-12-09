@@ -16,6 +16,7 @@ The goal is production-quality home sensors that are cheap to build, easy to set
 | Project | Status | Description |
 |---|---|---|
 | [door-sensor](door-sensor/) | Working (firmware v1.0.1) | ESP32-C3 Super Mini + MC-38 reed switch. Wakes on door open/close, reports in about 2 s, then sleeps. Includes a local live dashboard and helper tools. |
+| [door-sensor/two-window](door-sensor/two-window/) | Bench-tested (ESPHome, always awake) | One ESP32 watching two windows with two reed switches, plus battery voltage. Includes circuit diagrams, firmware and 3D-printed case files. |
 
 ## Tech stack
 
