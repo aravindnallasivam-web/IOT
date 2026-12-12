@@ -2,15 +2,19 @@
   Door Sensor Firmware  -  ESP32-C3 Super Mini + MC-38 reed switch
   -----------------------------------------------------------------
   - Deep sleep; wakes on door open AND close (GPIO3) + 6 h heartbeat
+  - Optional SECOND reed switch on GPIO4 (two doors/windows, one board)
   - Publishes to MQTT with Home Assistant auto-discovery (retained state,
     so HA shows the real door state while the board sleeps)
   - Wi-Fi / MQTT setup portal (AP "DoorSensor-xxxxxx") - no secrets in code
-  - Battery voltage + % (100k/100k or 1M/1M divider on GPIO4, optional)
+  - Battery voltage + % (100k/100k or 1M/1M divider, optional):
+    on GPIO4 for a one-door build, on GPIO0 when GPIO4 is the second door
   - Maintenance mode from HA: stays awake 10 min with web OTA update page
   - Fast reconnect (cached channel/BSSID, optional static IP), debounce,
     retry back-off, and a final re-check so no event is lost before sleep
 
-  Wiring:  MC-38 -> GPIO3 + GND   |   Battery divider mid-point -> GPIO4
+  Wiring (one door):   MC-38 -> GPIO3 + GND | battery divider mid-point -> GPIO4
+  Wiring (two doors):  MC-38 #1 -> GPIO3 + GND | MC-38 #2 -> GPIO4 + GND
+                       battery divider mid-point -> GPIO0
   Board:   esp32:esp32:esp32c3  (USB CDC On Boot = Enabled)
 */
 #include <WiFi.h>
@@ -25,13 +29,29 @@
 #include <esp_mac.h>
 #include <driver/gpio.h>
 
-#define FW_VERSION "1.0.2"
+#define FW_VERSION "1.1.0"
 
 // ---------------- Pins ----------------
-#define DOOR_PIN  3     // reed switch to GND (LOW = closed)
+#define DOOR_PIN  3     // reed switch 1 to GND (LOW = closed)
+#define DOOR2_PIN 4     // reed switch 2 to GND (only when "two doors" is on)
 #define LED_PIN   8     // onboard LED, active LOW
 #define BTN_PIN   9     // BOOT button, active LOW
-#define BATT_PIN  4     // battery divider mid-point (ADC1)
+#define BATT_PIN  4     // battery divider mid-point (ADC1), one-door build
+#define BATT_PIN_TWO 0  // battery divider mid-point when GPIO4 is door 2
+
+// ---------------- Optional build defaults (set them in secrets.h) ----------------
+#ifndef SECRET_TWO_DOORS
+#define SECRET_TWO_DOORS 0          // 1 = second reed switch on GPIO4
+#endif
+#ifndef SECRET_BATT_FITTED
+#define SECRET_BATT_FITTED 0        // 1 = battery divider is soldered
+#endif
+#ifndef SECRET_DOOR1_NAME
+#define SECRET_DOOR1_NAME "Door 1"
+#endif
+#ifndef SECRET_DOOR2_NAME
+#define SECRET_DOOR2_NAME "Door 2"
+#endif
 
 // ---------------- Timing ----------------
 static const uint32_t HEARTBEAT_S       = 6UL * 3600UL;
@@ -51,17 +71,24 @@ RTC_DATA_ATTR uint32_t rtcMagic = 0;
 RTC_DATA_ATTR int32_t  rtcChannel = 0;
 RTC_DATA_ATTR uint8_t  rtcBssid[6];
 RTC_DATA_ATTR uint8_t  rtcFailCount = 0;
-RTC_DATA_ATTR int8_t   rtcLastSent = -1;     // -1 unknown, 0 closed, 1 open
+RTC_DATA_ATTR int8_t   rtcLastSent[2] = {-1, -1};   // per door: -1 unknown, 0 closed, 1 open
 RTC_DATA_ATTR uint32_t rtcWakeCount = 0;
 RTC_DATA_ATTR uint32_t rtcBrokerIp = 0;     // cached mDNS result
 
 // ---------------- Config (NVS) ----------------
 struct Config {
   String ssid, pass, mqttHost, mqttUser, mqttPass, name, ip, gw, mask, dns, adminPass;
+  String door1Name, door2Name;        // entity names, used only with two doors
   uint16_t mqttPort = 1883;
   bool battEnabled = false;
+  bool twoDoors = false;
+  float battCal = 1.0f;               // multimeter correction for the battery reading
   bool valid() const { return ssid.length() && mqttHost.length(); }
 } cfg;
+
+static const uint8_t DOOR_PINS[2] = {DOOR_PIN, DOOR2_PIN};
+int doorCount() { return cfg.twoDoors ? 2 : 1; }
+int battPin()   { return cfg.twoDoors ? BATT_PIN_TWO : BATT_PIN; }
 
 Preferences prefs;
 WiFiClient net;
@@ -96,8 +123,21 @@ void loadConfig() {
   cfg.mask      = prefs.getString("mask", "255.255.255.0");
   cfg.dns       = prefs.getString("dns", "");
   cfg.adminPass = prefs.getString("apass", "doorsensor");
-  cfg.battEnabled = prefs.getBool("batt", false);
+  cfg.battEnabled = prefs.getBool("batt", SECRET_BATT_FITTED);
+  cfg.twoDoors  = prefs.getBool("two", SECRET_TWO_DOORS);
+  cfg.door1Name = prefs.getString("d1name", SECRET_DOOR1_NAME);
+  cfg.door2Name = prefs.getString("d2name", SECRET_DOOR2_NAME);
+  cfg.battCal   = prefs.getFloat("bcal", 1.0f);
+  bool firstBoot = !prefs.isKey("two");
   prefs.end();
+  // The wiring of a board never changes, so remember it on the first boot.
+  // A later Wi-Fi update built for another sensor then cannot switch it over.
+  if (firstBoot) {
+    prefs.begin("doorcfg", false);
+    prefs.putBool("two", cfg.twoDoors);
+    prefs.putBool("batt", cfg.battEnabled);
+    prefs.end();
+  }
 }
 
 void saveConfig() {
@@ -109,16 +149,23 @@ void saveConfig() {
   prefs.putString("gw", cfg.gw);       prefs.putString("mask", cfg.mask);
   prefs.putString("dns", cfg.dns);     prefs.putString("apass", cfg.adminPass);
   prefs.putBool("batt", cfg.battEnabled);
+  prefs.putBool("two", cfg.twoDoors);
+  prefs.putString("d1name", cfg.door1Name); prefs.putString("d2name", cfg.door2Name);
+  prefs.putFloat("bcal", cfg.battCal);
   prefs.end();
 }
 
-// Returns 1 = OPEN, 0 = CLOSED. Waits until the reading is stable.
-int readDoor() {
-  int s = digitalRead(DOOR_PIN);
+// Quick reading of door i (0 or 1), no debounce.
+int rawDoor(int i) { return digitalRead(DOOR_PINS[i]) == HIGH ? 1 : 0; }
+
+// Returns 1 = OPEN, 0 = CLOSED for door i. Waits until the reading is stable.
+int readDoor(int i) {
+  const int DOOR_PIN_I = DOOR_PINS[i];
+  int s = digitalRead(DOOR_PIN_I);
   uint32_t stableSince = millis(), start = millis();
   while (millis() - stableSince < DEBOUNCE_MS && millis() - start < 1000) {
     delay(5);
-    int n = digitalRead(DOOR_PIN);
+    int n = digitalRead(DOOR_PIN_I);
     if (n != s) { s = n; stableSince = millis(); }
   }
   return s == HIGH ? 1 : 0;
@@ -127,8 +174,8 @@ int readDoor() {
 float readBatteryV() {
   if (!cfg.battEnabled) return NAN;
   uint32_t mv = 0;
-  for (int i = 0; i < 16; i++) mv += analogReadMilliVolts(BATT_PIN);
-  return (mv / 16.0f) * 2.0f / 1000.0f;      // 1:2 divider
+  for (int i = 0; i < 16; i++) mv += analogReadMilliVolts(battPin());
+  return (mv / 16.0f) * 2.0f * cfg.battCal / 1000.0f;      // 1:2 divider
 }
 
 int batteryPct(float v) {
@@ -235,8 +282,16 @@ void discovery(const char* comp, const char* key, String body) {
 
 void publishDiscovery() {
   String t = base + "/tele";
-  discovery("binary_sensor", "door",
-    "\"name\":null,\"dev_cla\":\"door\",\"stat_t\":\"" + base + "/door\",\"pl_on\":\"OPEN\",\"pl_off\":\"CLOSED\"");
+  if (cfg.twoDoors) {
+    discovery("binary_sensor", "door",
+      "\"name\":\"" + cfg.door1Name + "\",\"dev_cla\":\"door\",\"stat_t\":\"" + base + "/door\",\"pl_on\":\"OPEN\",\"pl_off\":\"CLOSED\"");
+    discovery("binary_sensor", "door2",
+      "\"name\":\"" + cfg.door2Name + "\",\"dev_cla\":\"door\",\"stat_t\":\"" + base + "/door2\",\"pl_on\":\"OPEN\",\"pl_off\":\"CLOSED\"");
+  } else {
+    discovery("binary_sensor", "door",
+      "\"name\":null,\"dev_cla\":\"door\",\"stat_t\":\"" + base + "/door\",\"pl_on\":\"OPEN\",\"pl_off\":\"CLOSED\"");
+    discovery("binary_sensor", "door2", "");
+  }
   if (cfg.battEnabled) {
     discovery("sensor", "battery",
       "\"name\":\"Battery\",\"dev_cla\":\"battery\",\"unit_of_meas\":\"%\",\"stat_cla\":\"measurement\",\"stat_t\":\"" + t + "\",\"val_tpl\":\"{{ value_json.pct }}\"");
@@ -261,10 +316,10 @@ void publishDiscovery() {
     "\"name\":\"Setup portal\",\"ic\":\"mdi:wifi-cog\",\"ent_cat\":\"config\",\"cmd_t\":\"" + base + "/cmd\",\"pl_prs\":\"setup\",\"ret\":true");
 }
 
-void publishDoor(int open) {
-  pub(base + "/door", open ? "OPEN" : "CLOSED");
-  rtcLastSent = open;
-  LOG("Published door %s", open ? "OPEN" : "CLOSED");
+void publishDoor(int i, int open) {
+  pub(base + (i ? "/door2" : "/door"), open ? "OPEN" : "CLOSED");
+  rtcLastSent[i] = open;
+  LOG("Published door %d %s", i + 1, open ? "OPEN" : "CLOSED");
 }
 
 void publishTele() {
@@ -293,26 +348,33 @@ void disconnectAll() {
 
 // ======================= Sleep =======================
 void goSleep(uint32_t seconds) {
-  int now = digitalRead(DOOR_PIN) == HIGH ? 1 : 0;
-  // State differs from what HA knows -> wake again almost immediately to send it.
-  if (rtcFailCount == 0 && rtcLastSent != -1 && now != rtcLastSent && seconds > 2) seconds = 1;
-  // Keep the pull-up alive during deep sleep (otherwise the pin floats and never wakes)
-  gpio_hold_dis((gpio_num_t)DOOR_PIN);
-  gpio_pullup_en((gpio_num_t)DOOR_PIN);
-  gpio_pulldown_dis((gpio_num_t)DOOR_PIN);
-  gpio_sleep_set_pull_mode((gpio_num_t)DOOR_PIN, GPIO_PULLUP_ONLY);
-  gpio_hold_en((gpio_num_t)DOOR_PIN);
-  gpio_deep_sleep_hold_en();
+  bool pending = false;
+  for (int i = 0; i < doorCount(); i++) {
+    gpio_num_t pin = (gpio_num_t)DOOR_PINS[i];
+    int now = digitalRead(pin) == HIGH ? 1 : 0;
+    // State differs from what HA knows -> wake again almost immediately to send it.
+    if (rtcLastSent[i] != -1 && now != rtcLastSent[i]) pending = true;
+    // Keep the pull-up alive during deep sleep (otherwise the pin floats and never wakes)
+    gpio_hold_dis(pin);
+    gpio_pullup_en(pin);
+    gpio_pulldown_dis(pin);
+    gpio_sleep_set_pull_mode(pin, GPIO_PULLUP_ONLY);
+    gpio_hold_en(pin);
+    // Each door wakes the board on its own next change (open -> close, closed -> open)
 #if ESP_IDF_VERSION_MAJOR >= 6
-  esp_sleep_enable_gpio_wakeup_on_hp_periph_powerdown(1ULL << DOOR_PIN,
-      now ? ESP_GPIO_WAKEUP_GPIO_LOW : ESP_GPIO_WAKEUP_GPIO_HIGH);
+    esp_sleep_enable_gpio_wakeup_on_hp_periph_powerdown(1ULL << pin,
+        now ? ESP_GPIO_WAKEUP_GPIO_LOW : ESP_GPIO_WAKEUP_GPIO_HIGH);
 #else
-  esp_deep_sleep_enable_gpio_wakeup(1ULL << DOOR_PIN,
-      now ? ESP_GPIO_WAKEUP_GPIO_LOW : ESP_GPIO_WAKEUP_GPIO_HIGH);
+    esp_deep_sleep_enable_gpio_wakeup(1ULL << pin,
+        now ? ESP_GPIO_WAKEUP_GPIO_LOW : ESP_GPIO_WAKEUP_GPIO_HIGH);
 #endif
+    LOG("Door %d will wake on %s", i + 1, now ? "CLOSE" : "OPEN");
+  }
+  if (rtcFailCount == 0 && pending && seconds > 2) seconds = 1;
+  gpio_deep_sleep_hold_en();
   esp_sleep_enable_timer_wakeup((uint64_t)seconds * 1000000ULL);
   led(false);
-  LOG("Sleeping %lu s, wake on door %s", seconds, now ? "CLOSE" : "OPEN");
+  LOG("Sleeping %lu s", seconds);
   Serial.flush();
   delay(10);
   esp_deep_sleep_start();
@@ -365,7 +427,12 @@ void handlePortalRoot() {
   h += "<h2>Device</h2>";
   h += field("Name in Home Assistant", "name", cfg.name);
   h += "<div class=r><input type=checkbox name=batt value=1" + String(cfg.battEnabled ? " checked" : "") +
-       "><span>Battery divider fitted on GPIO4</span></div>";
+       "><span>Battery divider fitted (GPIO4, or GPIO0 with two doors)</span></div>";
+  h += field("Battery correction (1.000 = none)", "bcal", String(cfg.battCal, 3));
+  h += "<div class=r><input type=checkbox name=two value=1" + String(cfg.twoDoors ? " checked" : "") +
+       "><span>Second door switch fitted on GPIO4</span></div>";
+  h += field("Door 1 name (used with two doors)", "d1name", cfg.door1Name);
+  h += field("Door 2 name", "d2name", cfg.door2Name);
   h += field("Admin password (for firmware updates)", "apass", "", "password", "placeholder='leave blank to keep current'");
   h += "<h2>Static IP (optional, faster wake)</h2>";
   h += field("IP address", "ip", cfg.ip, "text", "placeholder='blank = DHCP'");
@@ -387,6 +454,10 @@ void handlePortalSave() {
   if (a("name").length())  cfg.name = a("name");
   if (a("apass").length()) cfg.adminPass = a("apass");
   cfg.battEnabled = server.hasArg("batt");
+  cfg.twoDoors = server.hasArg("two");
+  if (a("d1name").length()) cfg.door1Name = a("d1name");
+  if (a("d2name").length()) cfg.door2Name = a("d2name");
+  { float f = a("bcal").toFloat(); if (f > 0.5f && f < 1.5f) cfg.battCal = f; }
   cfg.ip = a("ip"); cfg.gw = a("gw"); cfg.mask = a("mask"); cfg.dns = a("dns");
   saveConfig();
   rtcMagic = 0; rtcFailCount = 0; rtcBrokerIp = 0;
@@ -432,14 +503,18 @@ void runPortal() {
 }
 
 // ======================= Maintenance (OTA) =======================
-void runMaintenance(int& door) {
+void runMaintenance() {
   pub(base + "/mode", "maintenance");
   updater.setup(&server, "/update", "admin", cfg.adminPass);
-  server.on("/", [&door]() {
+  server.on("/", []() {
     float v = readBatteryV();
     String h = "<!DOCTYPE html><html><head><title>Door Sensor</title>" + String(CSS) + "</head><body><div class=w>";
     h += "<h1>" + esc(cfg.name) + "</h1><p>Maintenance mode &middot; firmware " FW_VERSION "</p>";
-    h += "<p>Door: <b>" + String(door ? "OPEN" : "CLOSED") + "</b><br>Wi-Fi: " + String(WiFi.RSSI()) + " dBm";
+    h += "<p>";
+    for (int i = 0; i < doorCount(); i++)
+      h += esc(cfg.twoDoors ? (i ? cfg.door2Name : cfg.door1Name) : String("Door")) + ": <b>" +
+           String(rawDoor(i) ? "OPEN" : "CLOSED") + "</b><br>";
+    h += "Wi-Fi: " + String(WiFi.RSSI()) + " dBm";
     if (!isnan(v)) h += "<br>Battery: " + String(v, 2) + " V (" + String(batteryPct(v)) + "%)";
     h += "<br>Wakes: " + String(rtcWakeCount) + "</p>";
     h += "<a class=b href=/update>Firmware update (.bin)</a>";
@@ -453,8 +528,9 @@ void runMaintenance(int& door) {
     server.handleClient();
     mqtt.loop();
     if (!mqtt.connected()) connectMqtt();
-    int d = digitalRead(DOOR_PIN) == HIGH ? 1 : 0;
-    if (d != door) { door = readDoor(); if (door != rtcLastSent) publishDoor(door); }
+    for (int i = 0; i < doorCount(); i++) {
+      if (rawDoor(i) != rtcLastSent[i]) { int d = readDoor(i); if (d != rtcLastSent[i]) publishDoor(i, d); }
+    }
     led((millis() / 150) % 8 == 0);                           // short blips
     delay(5);
   }
@@ -496,9 +572,13 @@ void setup() {
   devId = id; base = "doorsensor/" + devId;
 
   loadConfig();
-  int door = readDoor();
-  LOG("\n== Door sensor %s fw %s | wake: %s #%lu | door %s ==",
-      devId.c_str(), FW_VERSION, wakeReason, rtcWakeCount, door ? "OPEN" : "CLOSED");
+  if (cfg.twoDoors) {
+    gpio_hold_dis((gpio_num_t)DOOR2_PIN);                  // release sleep hold
+    pinMode(DOOR2_PIN, INPUT_PULLUP);
+  }
+  LOG("\n== Door sensor %s fw %s | wake: %s #%lu | door 1 %s | door 2 %s ==",
+      devId.c_str(), FW_VERSION, wakeReason, rtcWakeCount, readDoor(0) ? "OPEN" : "CLOSED",
+      cfg.twoDoors ? (readDoor(1) ? "OPEN" : "CLOSED") : "not fitted");
 
   if (!cfg.valid()) { LOG("No configuration yet"); runPortal(); }
   if (powerOn && digitalRead(BTN_PIN) == LOW && buttonHeld(3000)) { LOG("Button held"); runPortal(); }
@@ -513,21 +593,23 @@ void setup() {
 
   if (needDiscovery) publishDiscovery();
   mqtt.subscribe((base + "/cmd").c_str());
-  door = readDoor();                                          // freshest reading
-  publishDoor(door);
+  for (int i = 0; i < doorCount(); i++) publishDoor(i, readDoor(i));   // freshest reading
   publishTele();
   pub(base + "/mode", "sleeping");
   mqttPump(250);                                              // receive retained commands
 
   if (cmdMaintenance || cmdSetup) clearCmd();
-  if (cmdMaintenance) { runMaintenance(door); pub(base + "/mode", "sleeping"); }
+  if (cmdMaintenance) { runMaintenance(); pub(base + "/mode", "sleeping"); }
   if (cmdSetup)       { pub(base + "/mode", "setup"); mqttPump(100); runPortal(); }
 
   // Door moved while we were awake? Send the new state before sleeping.
-  for (int i = 0; i < 3; i++) {
-    int now = readDoor();
-    if (now == rtcLastSent) break;
-    publishDoor(now);
+  for (int k = 0; k < 3; k++) {
+    bool changed = false;
+    for (int i = 0; i < doorCount(); i++) {
+      int now = readDoor(i);
+      if (now != rtcLastSent[i]) { publishDoor(i, now); changed = true; }
+    }
+    if (!changed) break;
     mqttPump(50);
   }
   disconnectAll();

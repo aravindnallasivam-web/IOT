@@ -12,3 +12,10 @@
 #define SECRET_MQTT_PASS   ""                 // Mosquitto password
 
 #define SECRET_DEVICE_NAME "Front Door"       // name shown in Home Assistant
+
+// ----- Optional: board with TWO reed switches (uncomment for that board only) -----
+// Switch 1 on GPIO3, switch 2 on GPIO4, battery divider mid-point on GPIO0.
+// #define SECRET_TWO_DOORS   1
+// #define SECRET_DOOR1_NAME  "Door 1"
+// #define SECRET_DOOR2_NAME  "Door 2"
+// #define SECRET_BATT_FITTED 1                // 1 = battery divider is soldered
