@@ -24,6 +24,8 @@ This guide is for **anyone, human or AI assistant,** who needs to update, re-fla
 
 ---
 
+> Adding another sensor? See [ADD_NEW_DEVICE.md](ADD_NEW_DEVICE.md) (steps, all URLs, alerts).
+
 ## 2. The one rule that matters
 
 **Build the firmware with the real `secrets.h`.**
@@ -43,7 +45,7 @@ It must show both passwords with a non-zero length. If you build from the git cl
 ## 3. Normal update: over Wi-Fi (no USB, sensor can stay in its case)
 
 1. **Make the code change** in `door_sensor_fw.ino` and bump `FW_VERSION`, for example to `"1.0.3"`.
-2. **Build.** It takes 3–8 minutes on the main PC, so be patient and poll:
+2. **Build.** It takes 3â€“8 minutes on the main PC, so be patient and poll:
    ```powershell
    cd C:\Users\aravind.CLAYSYS\Documents\Arduino\door_sensor_fw
    arduino-cli compile --fqbn "esp32:esp32:esp32c3:CDCOnBoot=cdc" --export-binaries .
@@ -86,7 +88,7 @@ Use this when the sensor isn't connecting (blinking LED, no MQTT reports) or the
    ```powershell
    python door-sensor\dashboard\serial_log.py COM10 30
    ```
-   Good output: `WiFi ok in ~2000 ms` → `Published door OPEN/CLOSED` → `Sleeping 21600 s`.
+   Good output: `WiFi ok in ~2000 ms` â†’ `Published door OPEN/CLOSED` â†’ `Sleeping 21600 s`.
 
 ---
 
@@ -94,7 +96,7 @@ Use this when the sensor isn't connecting (blinking LED, no MQTT reports) or the
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| Blue LED blinks slowly, HA stuck on old state | No or wrong Wi-Fi/MQTT settings in the build → setup portal | Rebuild with the real `secrets.h`, then flash over USB (section 4) |
+| Blue LED blinks slowly, HA stuck on old state | No or wrong Wi-Fi/MQTT settings in the build â†’ setup portal | Rebuild with the real `secrets.h`, then flash over USB (section 4) |
 | Log says `No configuration yet` | Firmware built with an empty `secrets.h` | Same as above |
 | Log says `Could not find homeassistant.local` | mDNS doesn't work on this network | Use the broker IP (`192.168.0.111`) in `SECRET_MQTT_HOST` |
 | PC doesn't see the board at all, even in BOOT mode | Charge-only cable, or plugged into the TP4056 port | Use a data cable in the ESP32-C3's own port; try another PC port |
@@ -125,12 +127,12 @@ python door-sensor\dashboard\mqtt_check.py        # test MQTT login, write dashb
 
 | Task | How |
 |---|---|
-| Change the Wi-Fi password | **Before** changing the router: update `secrets.h` → build → `ota_update.py`. If it's already changed: replug the battery, join `DoorSensor-xxxxxx` (password `doorsensor`), open http://192.168.4.1 and enter the new password |
-| Add a new sensor | Set `SECRET_DEVICE_NAME` (for example "Hall Window 1") → USB flash → it appears in HA by itself |
-| Rename a sensor | Change `SECRET_DEVICE_NAME` → build → `ota_update.py`. HA updates the device name; entity IDs keep the old name unless you rename them in HA (device page → rename → "update entity IDs") |
-| Replace a broken chip | USB flash the new chip → `remove_sensor.py <old id>` → update the table in section 1 |
-| Broker moved to a new IP | Update `SECRET_MQTT_HOST` → build → `ota_update.py` (do it **before** moving the broker), or use the setup portal afterwards |
-| Local dashboard | `python door_dashboard.py` → http://localhost:8765 |
+| Change the Wi-Fi password | **Before** changing the router: update `secrets.h` â†’ build â†’ `ota_update.py`. If it's already changed: replug the battery, join `DoorSensor-xxxxxx` (password `doorsensor`), open http://192.168.4.1 and enter the new password |
+| Add a new sensor | Set `SECRET_DEVICE_NAME` (for example "Hall Window 1") â†’ USB flash â†’ it appears in HA by itself |
+| Rename a sensor | Change `SECRET_DEVICE_NAME` â†’ build â†’ `ota_update.py`. HA updates the device name; entity IDs keep the old name unless you rename them in HA (device page â†’ rename â†’ "update entity IDs") |
+| Replace a broken chip | USB flash the new chip â†’ `remove_sensor.py <old id>` â†’ update the table in section 1 |
+| Broker moved to a new IP | Update `SECRET_MQTT_HOST` â†’ build â†’ `ota_update.py` (do it **before** moving the broker), or use the setup portal afterwards |
+| Local dashboard | `python door_dashboard.py` â†’ http://localhost:8765 |
 
 ---
 
