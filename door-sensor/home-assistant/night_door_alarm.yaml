@@ -1,0 +1,79 @@
+alias: Night door alarm (12 am - 5 am)
+description: >-
+  Repeating loud alarm on My Phone when any door opens between 12 am and 5 am:
+  alarm sound + spoken door name, repeated until 'Stop alarm' is tapped, or 20
+  times (about 2.5 minutes).
+mode: restart
+triggers:
+  - trigger: state
+    entity_id:
+      - binary_sensor.main_door
+      - binary_sensor.kitchen_door
+      - binary_sensor.front_door_2
+      - binary_sensor.guest_bedroom_balcony_door_door_1
+      - binary_sensor.guest_bedroom_balcony_door_door_2
+    from: "off"
+    to: "on"
+conditions:
+  - condition: time
+    after: "00:00:00"
+    before: "05:00:00"
+variables:
+  door: >-
+    {% set e = trigger.entity_id | default('') %}{{ {
+      "binary_sensor.main_door": "Main door",
+      "binary_sensor.kitchen_door": "Kitchen door",
+      "binary_sensor.front_door_2": "Terrace door",
+      "binary_sensor.guest_bedroom_balcony_door_door_1": "Guest balcony door 1",
+      "binary_sensor.guest_bedroom_balcony_door_door_2": "Guest balcony door 2"
+    }.get(e, 'Test door') }}
+actions:
+  - repeat:
+      sequence:
+        # visible notification, played on the alarm stream at full volume
+        - action: notify.mobile_app_my_phone
+          data:
+            title: Door opened
+            message: "{{ door }} opened at {{ now().strftime('%I:%M %p') }}"
+            data:
+              ttl: 0
+              priority: high
+              channel: alarm_stream_max
+              importance: high
+              sticky: "true"
+              persistent: true
+              tag: night_door_alarm
+              color: "#D32F2F"
+              actions:
+                - action: STOP_NIGHT_ALARM
+                  title: Stop alarm
+        - delay:
+            seconds: 2
+        # spoken alert at full alarm volume
+        - action: notify.mobile_app_my_phone
+          data:
+            message: TTS
+            data:
+              ttl: 0
+              priority: high
+              media_stream: alarm_stream_max
+              tts_text: "Alert. {{ door }} opened."
+        # stop early when 'Stop alarm' is tapped or the notification is cleared
+        - wait_for_trigger:
+            - trigger: event
+              event_type: mobile_app_notification_action
+              event_data:
+                action: STOP_NIGHT_ALARM
+            - trigger: event
+              event_type: mobile_app_notification_cleared
+              event_data:
+                tag: night_door_alarm
+          timeout:
+            seconds: 5
+          continue_on_timeout: true
+      until: "{{ wait.trigger is not none or repeat.index >= 20 }}"
+  - action: notify.mobile_app_my_phone
+    data:
+      message: clear_notification
+      data:
+        tag: night_door_alarm

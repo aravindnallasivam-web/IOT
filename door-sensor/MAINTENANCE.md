@@ -12,6 +12,9 @@ This guide is for **anyone, human or AI assistant,** who needs to update, re-fla
 |---|---|
 | Sensor in use | `door_9968a8`, named **"Terrace Door"** (MAC 9c:cc:01:99:68:a8) |
 | Firmware on the sensor | **v1.0.2** (installed 2026-12-10) |
+| Second sensor | `door_8e0d60`, named **"Guest Bedroom Balcony Door"** (MAC ac:a2:6a:8e:0d:60). **Two-door** board: switch 1 on GPIO3, switch 2 on GPIO4, battery divider on GPIO0. Firmware **v1.1.0** (installed 2026-12-12). See [two-window/README.md](two-window/README.md) |
+| Second sensor's build folder | `C:\Users\aravind.CLAYSYS\Documents\Arduino\balcony_door\door_sensor_fw\` (its own `secrets.h` with the two-door lines). **Never flash this build onto a one-door sensor** |
+| Firmware source in git | **v1.1.0**: one source for one-door and two-door boards. Not yet run on the Terrace Door |
 | Sensor IP | DHCP, last seen 192.168.0.149 (also reported in MQTT `tele`) |
 | Wi-Fi | "Ilan House" (2.4 GHz) |
 | Home Assistant + Mosquitto | Docker on the **Mac at 192.168.0.111** (HA 8123, MQTT 1883), MQTT user `Aravind` |

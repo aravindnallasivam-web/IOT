@@ -79,6 +79,12 @@ You don't add anything manually in Home Assistant. The sensor **registers itself
 
 > Every chip gets a unique ID from its MAC, so sensors never clash, even if two are given the same name by mistake.
 
+### Two doors on one sensor
+
+One board can watch two doors or windows: a second reed switch on GPIO4, with the battery divider moved to GPIO0. It uses the same firmware (v1.1.0 or newer) with four extra lines in `secrets.h`, and it is built in **its own folder** so its settings can't reach another sensor. Full build guide, wiring, printed parts and tests: [two-window/README.md](two-window/README.md).
+
+After it is in Home Assistant, add it to the dashboard and the night alarm: [home-assistant/README.md](home-assistant/README.md).
+
 ### Optional: in Home Assistant
 
 - **Rename the entity ID** (for example `binary_sensor.hall_window_1`): open the device page, rename it, and accept "update entity IDs".
@@ -108,7 +114,7 @@ The phone needs the **Home Assistant Companion app** (https://companion.home-ass
 | Device type | How it joins Home Assistant |
 |---|---|
 | **Our door sensor firmware** (MQTT) | Automatic: MQTT discovery (section 2) |
-| **ESPHome devices** (for example the two-window sensor in `two-window/`) | Flash with ESPHome. Home Assistant shows **"New devices discovered"** under Devices & services → click **Configure** (or Add integration → **ESPHome** → enter the device IP, port 6053) |
+| **ESPHome devices** (the early bench test of the two-window sensor used this; the finished sensor uses our MQTT firmware) | Flash with ESPHome. Home Assistant shows **"New devices discovered"** under Devices & services → click **Configure** (or Add integration → **ESPHome** → enter the device IP, port 6053) |
 | Other Wi-Fi / Zigbee / commercial devices | Devices & services → **+ Add integration** → search the brand |
 
 ---

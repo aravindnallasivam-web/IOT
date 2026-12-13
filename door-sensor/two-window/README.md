@@ -1,200 +1,206 @@
-# Two-Window Sensor (one ESP32, two reed switches)
+# Two-Door Sensor (one ESP32-C3, two reed switches)
 
-One battery-powered device that watches **two windows**. Each window has its own reed switch, and both show up in Home Assistant as separate sensors, together with the battery voltage.
+One battery-powered device that watches **two doors or windows**. Switch 1 sits inside the main case. Switch 2 sits in a small box at the end of a plug-in cable. Both show up in Home Assistant as separate door sensors, together with the battery level.
 
-This is the follow-on to the single [door sensor](../README.md). It uses **ESPHome** firmware, not the Arduino firmware of the single sensor.
+It runs the **same Arduino firmware as the single [door sensor](../README.md)** (v1.1.0 or newer), with the second switch turned on. It sleeps almost all the time and wakes when either door moves.
 
-## Status
+> **Building another one?** Follow sections 2 to 7 in order. Read [../MAINTENANCE.md](../MAINTENANCE.md) before building or flashing firmware.
+
+## 1. Status
 
 | Part | State |
 |---|---|
-| Two reed switches read separately | Working on the bench (ESP32 DevKit) |
-| Battery voltage reading | Working, calibrated on the test board |
-| Wi-Fi, web page, Home Assistant API | Working |
-| Firmware update over Wi-Fi | Working |
-| Deep sleep and wake on either window | **Not done yet** |
-| Move to ESP32-C3 Super Mini | **Not done yet** |
-| Printed case with lid latches | Designed, **not yet proven in print** |
+| Two switches reported separately, wake on either one | Working (installed 2026-12-12) |
+| Battery voltage and percentage | Working. Not yet corrected against a multimeter on this board |
+| Home Assistant (MQTT discovery), maintenance mode, Wi-Fi update | Working |
+| Main case base | Printed and in use |
+| Magnet cases, switch box, stand | Designed and checked in the model, **not yet proven in print** |
 
-The current firmware stays awake all the time. It is a test build: on a battery it lasts about a day.
+The first unit is **"Guest Bedroom Balcony Door"**, ID `door_8e0d60`.
 
-## Parts
+## 2. Parts
 
 | Part | Qty | Notes |
 |---|---|---|
-| ESP32 DevKit (bench test) or ESP32-C3 Super Mini (final) | 1 | The C3 is the one for the battery build |
-| MC-38 magnetic reed switch with magnet | 2 | One per window |
-| 18650 Li-ion cell and holder | 1 | |
-| TP4056 USB-C charger module | 1 | |
-| 1 MΩ resistor | 2 | Battery voltage divider |
-| 0.1 µF ceramic capacitor (marked 104) | 1 | Steadies the battery reading |
-| 2-core alarm cable, 7/0.2 | as needed | From the case to the second window |
-| 1N5819 diode | 1, optional | Lets USB and battery be connected together safely |
+| ESP32-C3 Super Mini | 1 | Remove the red power LED for longer battery life |
+| MC-38 reed switch with magnet | 2 | Switch about 27.6 x 9 mm; magnet 27.6 x 8 x 8.8 mm |
+| 18650 cell + holder | 1 | |
+| TP4056 charger board (with protection, has OUT+ / OUT-) | 1 | |
+| 1 M ohm resistor | 2 | Battery divider |
+| 0.1 uF capacitor (marked 104) | 1 | Steadies the battery reading |
+| 2-pin micro 2.5 mm connector pair (male + female, with wires) | 2 pairs | One pair at the main case, one at the switch box. Body 7.5 wide x 5.6 thick x 7 long |
+| Flat 2-core cable, about 5.5 x 3.3 mm | as needed | Between the main case and switch 2 |
+| 1N5819 diode (optional) | 1 | In OUT+ if you ever want USB in the ESP32 while the battery is connected |
+| Double-sided tape, heat-shrink | | |
 
-## Circuit
+## 3. Wiring
 
-### ESP32 DevKit (bench test)
+Circuit diagram: [docs/circuit-esp32-c3-mini.svg](docs/circuit-esp32-c3-mini.svg)
 
-![Circuit for the ESP32 DevKit](docs/circuit-esp32-devkit.svg)
+| From | To |
+|---|---|
+| Battery + / - | TP4056 **B+** / **B-** |
+| TP4056 **OUT+** | ESP32-C3 **5V** pin |
+| TP4056 **OUT-** | ESP32-C3 **G** (ground). Use OUT-, never B- |
+| Reed switch 1 | **GPIO3** and G |
+| Reed switch 2 (through the cable and connectors) | **GPIO4** and G |
+| 1 M ohm resistor A | 5V pin to **GPIO0** |
+| 1 M ohm resistor B | **GPIO0** to G |
+| 0.1 uF capacitor (104) | **GPIO0** to G |
 
-### ESP32-C3 Super Mini (final build)
+The two resistors halve the battery voltage so the ESP32 can measure it on GPIO0. Reed switch wires have no polarity.
 
-![Circuit for the ESP32-C3 Super Mini](docs/circuit-esp32-c3-mini.svg)
+**Safety rules**
 
-### Wiring table
-
-| Connection | ESP32 DevKit | ESP32-C3 Super Mini |
-|---|---|---|
-| Battery holder + / − | TP4056 **B+** / **B−** | same |
-| TP4056 **OUT+** | **VIN** | **5V** |
-| TP4056 **OUT−** | **GND** | **G** |
-| Window 1 reed switch | **D32** and GND | pin **3** and G |
-| Window 2 reed switch | **D33** and GND | pin **4** and G |
-| 1 MΩ resistor | VIN to **D34** | 5V to pin **0** |
-| 1 MΩ resistor | D34 to GND | pin 0 to G |
-| 0.1 µF capacitor (104) | D34 to GND | pin 0 to G |
-
-Notes:
-
-- A reed switch has no polarity. Either wire can go to ground.
-- The 104 capacitor has no polarity either.
-- No resistors are needed on the reed switches. The firmware turns on the chip's internal pull-ups.
-- On the DevKit, only certain pins can wake the chip from sleep. D32 and D33 are two of them, which is why they are used.
-- **Never connect the battery to the 3V3 pin.** A full cell is 4.2 V, which is above that pin's limit.
-
-## Safety
-
-- **Do not plug a USB cable into the ESP32 while the battery is connected** to VIN / 5V. USB would push 5 V back into the cell. Pull the OUT+ wire off first, or fit a 1N5819 diode in the OUT+ wire with the stripe toward the ESP32.
+- Never connect the battery to the **3V3** pin.
 - Charge only through the TP4056's USB port.
-- Keep the bare legs of the two resistors apart, except where they join at the measuring pin. The 5V leg touching the ground leg is a direct short across the battery.
+- Never plug USB into the ESP32 while the battery is connected, unless the 1N5819 diode is fitted in OUT+.
+- Disconnect the battery before soldering or cutting wires. Cover every bare joint with heat-shrink.
 
-## How the battery reading works
+**Pins differ from the one-door sensor.** On a one-door board the battery divider goes to GPIO4. On a two-door board GPIO4 is switch 2, so the divider moves to GPIO0. The firmware picks the right pin from the "two doors" setting.
 
-The two 1 MΩ resistors halve the battery voltage so the ESP32 can measure it safely. The firmware doubles the number again.
+## 4. Firmware
 
-The ESP32's voltage measurement is not accurate out of the box, so it is corrected in firmware:
+Source: [../firmware/door_sensor_fw/](../firmware/door_sensor_fw/). The same source builds both the one-door and the two-door sensor. What makes a board "two-door" is four extra lines in its `secrets.h`.
 
-1. Move the top resistor from VIN to the **3V3** pin, which is a known 3.30 V.
-2. Read what the firmware reports. On the test board it showed 3.50 V.
-3. Correction = 3.30 ÷ 3.50 = **0.943**. The firmware multiplies by 2.0 × 0.943 = **1.886**.
-4. Move the resistor back to VIN.
+Each two-door sensor gets **its own build folder**, so its settings can never be flashed onto another sensor by mistake:
 
-Repeat this for any new board, because each chip differs slightly.
+1. Make a folder for the device and copy the sketch into it. The inner folder must be called `door_sensor_fw`:
+   ```powershell
+   $b = "C:\Users\aravind.CLAYSYS\Documents\Arduino\<device>\door_sensor_fw"
+   New-Item -ItemType Directory -Force $b
+   Copy-Item C:\Users\aravind.CLAYSYS\Documents\IOT\door-sensor\firmware\door_sensor_fw\door_sensor_fw.ino $b
+   Copy-Item C:\Users\aravind.CLAYSYS\Documents\Arduino\door_sensor_fw\secrets.h $b
+   ```
+   The first unit's folder is `Documents\Arduino\balcony_door\door_sensor_fw`.
+2. In that folder's `secrets.h`, set the name and add the two-door lines. Leave the Wi-Fi and MQTT lines alone:
+   ```c
+   #define SECRET_DEVICE_NAME "Guest Bedroom Balcony Door"
 
-Percentage scale used: 4.20 V = 100 %, 3.30 V = 0 %. It is a straight-line scale, so treat it as a rough guide.
+   #define SECRET_TWO_DOORS   1          // second reed switch on GPIO4
+   #define SECRET_BATT_FITTED 1          // battery divider soldered (on GPIO0)
+   #define SECRET_DOOR1_NAME  "Door 1"   // switch in the main case
+   #define SECRET_DOOR2_NAME  "Door 2"   // switch on the cable
+   ```
+3. Check the settings. Both passwords must show a length above 0:
+   ```powershell
+   $env:DOOR_SECRETS = "$b\secrets.h"
+   python C:\Users\aravind.CLAYSYS\Documents\IOT\door-sensor\dashboard\secrets_util.py
+   ```
+4. Build (about 5 minutes):
+   ```powershell
+   cd $b
+   arduino-cli compile --fqbn "esp32:esp32:esp32c3:CDCOnBoot=cdc" --export-binaries .
+   ```
+5. Flash over USB, with the battery disconnected. `EraseFlash=all` clears old settings on a reused chip:
+   ```powershell
+   arduino-cli board list          # note the COM port
+   arduino-cli upload -p COM11 --fqbn "esp32:esp32:esp32c3:CDCOnBoot=cdc,UploadSpeed=115200,EraseFlash=all" .
+   ```
+   If the PC doesn't see the board: hold **BOOT**, tap **RESET**, release BOOT.
+6. Check it arrived:
+   ```powershell
+   cd C:\Users\aravind.CLAYSYS\Documents\IOT\door-sensor\dashboard
+   python mqtt_peek.py 12
+   ```
+   Look for `doorsensor/door_xxxxxx/door`, `.../door2` and a `tele` line with `"fw":"1.1.0"` and a battery voltage.
 
-Things that affect the reading:
+**Good to know**
 
-- **Charger plugged in:** the reading shows the charging voltage (about 4.1 to 4.2 V), so it looks nearly full. Unplug and wait a minute for the true level.
-- **No 104 capacitor:** the value wobbles by about 0.05 V.
+- The board remembers "two doors" and "battery fitted" on its first boot. A later Wi-Fi update can't change its wiring settings by accident. To change them on purpose, use the setup portal (hold BOOT for 3 s at power-on, or press **Setup portal** in Home Assistant).
+- Later updates go over Wi-Fi with `ota_update.py door_xxxxxx --bin <path to this device's .bin>`. Always pass `--bin` for a two-door sensor, because the script otherwise picks the newest build in the one-door folder.
+- Battery correction: measure the battery with a multimeter, divide by what the sensor reports, and enter the result as **Battery correction** in the setup portal (1.000 = no correction).
+- v1.1.0 has only been run on the two-door board. The Terrace Door (one-door) sensor is still on v1.0.2.
 
-## Firmware
+## 5. Home Assistant
 
-Files are in [`firmware/`](firmware/).
+Nothing to add by hand. The sensor registers itself over MQTT the first time it connects. The device appears with:
 
-| File | Purpose |
-|---|---|
-| `two-window-test.yaml` | ESPHome config for the ESP32 DevKit |
-| `secrets.example.yaml` | Template for Wi-Fi details |
+- **Door 1** and **Door 2** (open / closed)
+- **Battery** (%), battery voltage, battery low
+- Wi-Fi signal, wake count, last wake reason, mode
+- Buttons: **Maintenance mode**, **Setup portal**
 
-### Flash it
+It reports when either door moves, and every 6 hours as a health check. After 7 hours of silence Home Assistant shows it as unavailable.
 
-Tested with ESPHome 2026.6.5.
+Dashboard tile and night alarm: see [../home-assistant/README.md](../home-assistant/README.md).
 
+## 6. Printed parts
+
+All files are in [3d-models/](3d-models/). Print at 0.2 mm, 3 walls, no supports. PETG is preferred. Cases and bases go open side up, lids flat face down, the stand with its plate on the bed.
+
+| File | What it is | Size (mm) |
+|---|---|---|
+| `main_case_base.stl` | Main case: battery, boards, switch 1, connector pocket at the USB end | 124 x 26 x 24 |
+| `main_case_lid.stl` | Normal lid | case closed: 25.6 tall |
+| `main_case_lid_tall_5mm.stl` | Optional lid with 5 mm more room for wires | case closed: 30.6 tall |
+| `main_case_gate.stl` | Small piece that holds the boards in | |
+| `main_case_stand.stl` | Back plate with a rail; the case slides onto it | 80 x 26, plate 2 thick |
+| `switch_box_base.stl` + `switch_box_lid.stl` | Box for switch 2, with a connector pocket | 49.2 x 12.6 x 25.9 closed |
+| `magnet_case_17.3mm.stl` | Magnet case beside the main case (case on its stand) | 31.2 x 10.8 x 17.3 with lid |
+| `magnet_case_15.3mm.stl` | Magnet case beside the switch box, or beside a main case without a stand | 31.2 x 10.8 x 15.3 with lid |
+| `magnet_case_lid.stl` | Lid for both magnet cases, with logo and arrow | |
+| `cable_clip_flat.stl`, `cable_clip_flat_x12.stl` | Stick-on clip for the flat cable; one, or twelve on a plate | |
+
+The folder `3d-models/older-tests/` holds earlier trial parts (latch test pieces, ring clips). They are kept for reference and are not needed for a build.
+
+The `.py` files next to them are the scripts that generate the models (`pip install manifold3d trimesh matplotlib`). Change the numbers at the top and run the script to get new STL files.
+
+### Sizing rule for the magnet side
+
+These parts are made for a frame where **the switch side sits 10.3 mm lower than the magnet side**.
+
+- The part with the wire (main case, switch box) goes on the lower surface.
+- The magnet case goes on the higher surface and is 10.3 mm shorter, so the tops are level.
+- Inside, the magnet sits at the same real height as the switch. In the switch box this is done with a 13 mm solid floor under the switch.
+
+| | Switch, measured from the magnet's surface | Magnet |
+|---|---|---|
+| Main case on its stand + 17.3 mm magnet case | 6.2 to 14.8 mm | 4.4 to 13.2 mm |
+| Switch box + 15.3 mm magnet case | 2.7 to 11.5 mm | 2.4 to 11.2 mm |
+
+For a different step, change `STEP` in the magnet case scripts and `FLOOR` in `switch_box.py`. For level surfaces, set `STEP = 0` and `FLOOR = 1.6`.
+
+Keep the gap between a magnet case and its switch under 5 mm. The arrow on the magnet case lid points at the switch. On the main case, the arrow on the lid marks where switch 1 sits, within the first 30 mm from the USB end.
+
+## 7. Assembly
+
+1. Solder the circuit (section 3) and flash the firmware (section 4) before anything goes in the case.
+2. Keep every wire short: just long enough to reach, plus about 1.5 cm. No wire may cross over the top of the battery, because there is only 2 mm under the normal lid. If the wires are already long, use the tall lid.
+3. Main case: the connector drops into the pocket at the USB end and the lid locks it in. Switch 1 lies against the left wall.
+4. Switch box: solder the switch's two wires to a connector half, lay the switch in its pocket, drop the connector into the end pocket, push the lid on.
+5. Run the flat cable between the two connectors and hold it with the cable clips.
+6. **Before sticking anything down**, hold each magnet case in place and check Home Assistant shows closed, and open when you move it away.
+
+## 8. Testing and troubleshooting
+
+**See what the sensor is reporting**
+
+```powershell
+cd C:\Users\aravind.CLAYSYS\Documents\IOT\door-sensor\dashboard
+python mqtt_peek.py 30
 ```
-cd firmware
-copy secrets.example.yaml secrets.yaml      (then edit secrets.yaml)
-esphome run two-window-test.yaml --device COM4
-```
 
-The first build downloads the toolchain and takes a long time. Later builds take a minute or two.
+**Test a switch and its cable with a multimeter**
 
-After the first flash, updates can go over Wi-Fi:
+1. Unplug the cable from the main case.
+2. Set the multimeter to continuity (beep).
+3. Put one probe on each pin of the cable's plug.
+4. Magnet against the switch: steady beep. Magnet away: no beep.
+5. With the magnet in place, wiggle the cable and each joint. If the beep cuts out, that spot is a bad connection.
 
-```
-esphome run two-window-test.yaml --device <ip-address-of-the-board>
-```
+| Problem | Likely cause | Fix |
+|---|---|---|
+| One switch works only sometimes, or always shows open | Loose connector or solder joint on that switch's cable, or the magnet is too far or not level | Multimeter test above. Re-solder, or move the magnet closer |
+| Sensor woke ("door") but both doors still show open | A switch closed for a moment and let go | Same as above |
+| Battery shows 0% | Below 3.3 V, the cell really is empty | Charge through the TP4056 |
+| Battery shows 100% and about 5.3 V | Running from USB, not the battery | Normal |
+| Battery percentage is clearly wrong | Reading not corrected for this board | Set **Battery correction** in the setup portal |
+| Lid won't close | Wires over the battery | Shorten the wires or print the tall lid |
+| Shows unavailable in Home Assistant | No message for 7 hours: empty or disconnected battery | Charge and reconnect. It comes back by itself |
 
-Wi-Fi must be a **2.4 GHz** network. The ESP32 cannot see 5 GHz.
+More in [../MAINTENANCE.md](../MAINTENANCE.md).
 
-### What the firmware does
+## 9. History
 
-- Reports **Window 1** and **Window 2** as open or closed.
-- Reports **Battery Voltage**, as the middle value of 15 readings, every 5 seconds.
-- Blue LED on the board: **on** when any window is open, **off** when both are closed. This allows testing with no computer.
-- Hosts a small web page at `http://<ip-address-of-the-board>` showing all values live.
-- Accepts firmware updates over Wi-Fi.
-
-### Add it to Home Assistant
-
-1. **Settings → Devices & services**.
-2. If a card says **two-window-test** was discovered, click **Configure**, then **Submit**.
-3. Otherwise click **Add integration**, choose **ESPHome**, and enter the board's IP address with port **6053**.
-
-Home Assistant in Docker often cannot discover devices automatically, so step 3 is the usual route.
-
-## Bench test
-
-1. Wire the two reed switches and power the board from USB (battery disconnected).
-2. With both magnets away, the blue LED is on.
-3. Bring a magnet to reed switch 1 only: the LED stays on.
-4. Bring the second magnet to reed switch 2: the LED goes off.
-5. Pull either magnet away: the LED comes back on.
-
-If the LED never goes off with both magnets in place, one switch is not making contact. Check its signal wire and its ground wire.
-
-## 3D-printed parts
-
-Files are in [`3d-models/`](3d-models/). The case is for the **ESP32-C3 Super Mini**. The DevKit does not fit.
-
-| File | What it is |
-|---|---|
-| `door_sensor_latch_base.stl` | Case base, 124 × 26 × 24 mm, with cable exit and latch windows |
-| `door_sensor_latch_lid.stl` | Lid with four solid latch blocks |
-| `door_sensor_latch_test_base.stl`, `door_sensor_latch_test_lid.stl` | 20 mm test slices of the latch. **Print these first** |
-| `door_sensor_lid_clip.stl` | Optional separate band that clips around the closed case |
-| `cable_clip_test_set.stl` | Tight ring clips for the alarm cable, six sizes (2.5 to 5.0 mm) |
-| `cable_clip_universal.stl`, `cable_clip_universal_x12.stl` | Loose hook clip for cable 2.5 to 4.5 mm, single and plate of 12 |
-| `*.py` | The scripts that generate the models (Python, `manifold3d` + `trimesh`) |
-
-### Cable exit
-
-The cable to the second window leaves through a 4 mm channel in the top edge of the USB-C end. Lay the cable in, then press the lid on. The lid closes the top of the channel.
-
-![Cable exit position](docs/cable-exit.png)
-
-### Lid latches
-
-Each latch is a solid 2.2 mm block on the lid with a small wedge. The wedge clicks into a window in the base wall. The side wall of the base flexes slightly to let it past. Nothing thin has to bend.
-
-![Lid latch cross-section](docs/case-latch.png)
-
-An earlier version used thin 1 mm loops that snapped over bumps. Those cracked in PLA and were dropped.
-
-### Cable clips
-
-![Universal cable clip](docs/cable-clip-universal.png)
-
-![Ring cable clips](docs/cable-clip-ring.png)
-
-The clips print lying on their side, so the layers run around the springy part. That is what stops them snapping.
-
-### Print settings
-
-- Base: open side up. Lid: outside face down. Clips: as loaded, do not rotate.
-- No supports.
-- 0.2 mm layers, 3 wall loops.
-- PETG preferred. For PLA, print at 225 to 230 °C with the fan at 70 to 80 % for stronger layers.
-
-### Not yet verified
-
-- The latch has not been proven in print. Print the two test slices first.
-- The battery holder pocket uses the seller's dimensions. The first printed base was tight on the holder.
-- The cable channel assumes a 4 mm cable.
-
-## Known issues and next steps
-
-- **DevKit on battery:** its regulator needs more voltage than a partly used cell gives, so the board can keep restarting as the battery drops. Use the C3 Super Mini for the battery build.
-- **Add deep sleep** with wake on either window, then move the config to the C3 (pins 3, 4 and 0).
-- **Fit the 104 capacitor** on the battery reading.
-- **Optional motion sensing:** an AM312 mini PIR on 3V3, G and one wake pin.
+The first bench version of this sensor used ESPHome on an ESP32 DevKit. That test configuration is kept in [firmware/two-window-test.yaml](firmware/two-window-test.yaml) for reference only. The finished sensor does not use it.
